@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RSK Monitor - Langzeit-Modus</title>
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <style>
+        body { font-family: -apple-system, sans-serif; background: #f2f2f7; margin: 0; padding: 10px; display: flex; justify-content: center; }
+        .container { background: white; padding: 15px; border-radius: 15px; width: 100%; max-width: 400px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); text-align: center; }
+        .hidden { display: none; }
+        input, select { width: 100%; padding: 12px; margin: 5px 0; border: 1px solid #ddd; border-radius: 10px; font-size: 15px; box-sizing: border-box; }
+        .btn { background: #007aff; color: white; border: none; padding: 12px; border-radius: 10px; width: 100%; font-weight: bold; cursor: pointer; }
+        .row { display: flex; justify-content: space-between; padding: 12px; border-radius: 10px; margin-bottom: 5px; font-weight: bold; border: 1px solid rgba(0,0,0,0.05); }
+        .active { background: #d1f7d1; color: #155724; border-left: 5px solid #28a745; }
+        .working { background: #e1f5ff; color: #004085; border-left: 5px solid #007aff; }
+        #qrcode { display: flex; justify-content: center; margin: 15px 0; padding: 10px; background: white; border-radius: 10px; }
+        small { color: #8e8e93; font-size: 11px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div id="loginSection">
+        <h2>RSK Monitor</h2>
+        <input type="text" id="schoolInput" placeholder="Schulname (z.B. RSK)">
+        <button class="btn" onclick="startApp('teacher')" style="background:#5856d6">Lehrer-Modus starten</button>
+    </div>
+
+    <div id="studentApp" class="hidden">
+        <h3 id="stSchoolTitle">Schüler-Modus</h3>
+        <input type="text" id="studentName" placeholder="Dein Vorname" oninput="sendHeartbeat()">
+        <select id="appSelect" onchange="sendHeartbeat()">
+            <option value="Start">-- Wähle deine App --</option>
+            <optgroup label="Lern-Plattformen">
+                <option value="Mebis">Mebis</option>
+                <option value="Anton">Anton</option>
+                <option value="Schulmanager">Schulmanager</option>
+                <option value="BayernCloud">BayernCloud (ByCS)</option>
+                <option value="Itslearning">Itslearning</option>
+            </optgroup>
+            <optgroup label="Training & Wissen">
+                <option value="Schlaukopf">Schlaukopf</option>
+                <option value="Simpleclub">Simpleclub</option>
+                <option value="StudySmarter">StudySmarter</option>
+                <option value="Kahoot">Kahoot</option>
+                <option value="Quizlet">Quizlet</option>
+                <option value="Scobel">Scobel</option>
+                <option value="Duolingo">Duolingo</option>
+                <option value="Lernattack">Lernattack</option>
+            </optgroup>
+            <optgroup label="Mathe & Technik">
+                <option value="GeoGebra">GeoGebra</option>
+                <option value="Anton Mathe">Anton (Mathe)</option>
+                <option value="Mathegym">Mathegym</option>
+                <option value="Koder">Koder (Programmieren)</option>
+                <option value="Swift Playgrounds">Swift Playgrounds</option>
+            </optgroup>
+            <optgroup label="Produktivität">
+                <option value="GoodNotes">GoodNotes</option>
+                <option value="Notability">Notability</option>
+                <option value="Pages">Pages</option>
+                <option value="Keynote">Keynote</option>
+                <option value="Numbers">Numbers</option>
+                <option value="Safari">Safari (Recherche)</option>
+                <option value="Dateien">Dateien / Files</option>
+            </optgroup>
+            <option value="Pause">Pause / Standby</option>
+        </select>
+        <p><small>Wähle die App und arbeite darin. Dein Status bleibt beim Lehrer blau.</small></p>
+    </div>
+
+    <div id="teacherApp" class="hidden">
+        <h3 id="teSchoolTitle">Live-Check</h3>
+        <div id="qrcode"></div>
+        <div id="studentList"></div>
+        <button class="btn" style="background:#8e8e93; margin-top:20px;" onclick="location.reload()">Liste zurücksetzen</button>
+    </div>
+</div>
+
+<script>
+    let ntfyUrl = "", students = {};
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('s')) startApp('student', urlParams.get('s'));
+
+    function startApp(role, schoolName) {
+        let school = schoolName || document.getElementById('schoolInput').value.trim().toUpperCase();
+        if (!school) return;
+        ntfyUrl = "https://ntfy.sh/" + school + "_RSK_SYSTEM";
+        document.getElementById('loginSection').className = 'hidden';
+
+        if (role === 'teacher') {
+            document.getElementById('teacherApp').className = '';
+            new QRCode(document.getElementById("qrcode"), { text: window.location.href.split('?')[0] + "?s=" + school, width: 120, height: 120 });
+            startTeacherListener();
+        } else {
+            document.getElementById('studentApp').className = '';
+            setInterval(sendHeartbeat, 30000);
+        }
+    }
+
+    function sendHeartbeat() {
+        let name = document.getElementById('studentName').value;
+        let app = document.getElementById('appSelect').value;
+        if (name && app !== "Start") {
+            fetch(ntfyUrl, { method: 'POST', body: JSON.stringify({ n: name, a: app }) });
+        }
+    }
+
+    function startTeacherListener() {
+        const es = new EventSource(ntfyUrl + "/sse");
+        es.onmessage = (e) => {
+            try {
+                const msg = JSON.parse(JSON.parse(e.data).message);
+                students[msg.n] = { app: msg.a, lastSeen: Date.now() };
+                updateTeacherUI();
+            } catch (err) {}
+        };
+        setInterval(updateTeacherUI, 5000);
+    }
+
+    function updateTeacherUI() {
+        const listDiv = document.getElementById('studentList');
+        listDiv.innerHTML = "";
+        const now = Date.now();
+        Object.keys(students).sort().forEach(name => {
+            const s = students[name];
+            const diff = now - s.lastSeen;
+            let statusClass = (diff > 45000) ? "working" : "active";
+            let statusText = (diff > 45000) ? "In App aktiv" : "Online";
+
+            const row = document.createElement('div');
+            row.className = "row " + statusClass;
+            row.innerHTML = `<span>${name}<br><small>${statusText}</small></span><span>${s.app}</span>`;
+            listDiv.appendChild(row);
+        });
+    }
+</script>
+</body>
+</html>
